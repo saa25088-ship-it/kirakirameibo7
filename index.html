@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>きらきら名簿 - 写真・イラスト連携版</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Zen+Maru+Gothic:wght@400;700;900&display=swap" rel="stylesheet">
+    
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, setDoc, collection, onSnapshot } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // Firebase Config Handling
+        const firebaseConfig = JSON.parse(__firebase_config);
+        const app = initializeApp(firebaseConfig);
+        const auth = getAuth(app);
+        const db = getFirestore(app);
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'kirakira-photo-v1';
+
+        window.classEmojis = {
+            'つぼみ': '🌱', 'ひよこ': '🐥', 'ほし': '⭐️', 'そら': '☁️', 'きりん': '🦒', 'ひまわり': '🌻'
+        };
+
+        const classSettings = {
+            'つぼみ': 20, 'ひよこ': 24, 'ほし': 23, 'そら': 25, 'きりん': 28, 'ひまわり': 33 // らいむ君追加で33人に
+        };
+
+        // 性別判定用リスト（らいむを追加）
+        const maleNames = ["ゆうた", "はやと", "そら", "けんと", "たくみ", "かいと", "こうた", "そうた", "れん", "ゆいと", "りく", "かなと", "とうま", "あさひ", "れおん", "ひなた", "らいむ"];
+        const names = ["ゆうた", "めい", "はやと", "ひかり", "そら", "ゆあ", "けんと", "あかり", "たくみ", "さら", "りお", "かいと", "みつき", "こうた", "あおい", "そうた", "れん", "りな", "ゆいと", "ほのか", "りく", "みお", "かなと", "るな", "とうま", "まな", "あさひ", "つむぎ", "れおん", "みゆ", "ひなた", "いろは", "らいむ"];
+        const traits = ["いつもニコニコ", "パズルが得意", "お外遊びが大好き", "歌が得意", "少し恥ずかしがり屋", "走るのが速い", "食べることが大好き"];
+
+        const generateData = () => {
+            const data = {};
+            Object.entries(classSettings).forEach(([className, count]) => {
+                data[className] = [];
+                for (let i = 1; i <= count; i++) {
+                    let name;
+                    // ひまわりクラスの最後の人を「らいむ」に固定
+                    if (className === 'ひまわり' && i === count) {
+                        name = "らいむ";
+                    } else {
+                        name = names[(i - 1) % names.length];
+                    }
+
+                    const isMale = maleNames.includes(name);
+                    const gender = isMale ? "male" : "female";
+                    const hairType = isMale ? "short1,short2,brush" : "long1,long2,bob1,curly";
+                    const avatarUrl = `https://api.dicebear.com/7.x/notionists/svg?seed=${name}_${className}_${i}&backgroundColor=ffffff&hair=${hairType}`;
+                    
+                    const defaultAllergy = i % 7 === 0 ? "卵アレルギー" : "";
+                    data[className].push({
+                        id: `${className}_${i}`,
+                        name: name,
+                        gender: gender,
+                        avatarUrl: avatarUrl,
+                        trait: traits[i % traits.length],
+                        defaultAllergy: defaultAllergy
+                    });
+                }
+            });
+            return data;
+        };
+
+        window.rawData = generateData();
+        window.kidStatuses = {};
+        let user = null;
+
+        async function initApp() {
+            try {
+                if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                    await signInWithCustomToken(auth, __initial_auth_token);
+                } else {
+                    await signInAnonymously(auth);
+                }
+                onAuthStateChanged(auth, (u) => {
+                    user = u;
+                    if (user) {
+                        const statusRef = collection(db, 'artifacts', appId, 'public', 'data', 'statuses');
+                        onSnapshot(statusRef, (snapshot) => {
+                            snapshot.forEach(doc => { window.kidStatuses[doc.id] = doc.data(); });
+                            renderApp();
+                        }, (err) => console.error(err));
+                    }
+                });
+            } catch (e) { console.error(e); }
+        }
+
+        window.saveRecord = async (kidId, data) => {
+            if (!user) return;
+            const now = new Date().toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' });
+            const payload = { ...data, updatedAt: new Date().toISOString() };
+            payload.time = (data.status !== (window.kidStatuses[kidId]?.status || 'none')) ? now : (window.kidStatuses[kidId]?.time || now);
+            await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'statuses', kidId), payload, { merge: true });
+        };
+
+        window.onload = () => {
+            initApp();
+            initTabs();
+        };
+    </script>
+
+    <style>
+        body { font-family: 'Zen Maru Gothic', sans-serif; background-color: #fffaf5; color: #4a5568; }
+        .kid-card { @apply bg-white flex flex-col items-center justify-center p-3 cursor-pointer transition-all border-[3px] border-white relative; border-radius: 2rem; box-shadow: 0 4px 10px rgba(0, 0, 0, 0.03); }
+        .status-in { border-color: #4fd1c5; background-color: #e6fffa; }
+        .status-out { border-color: #f6ad55; background-color: #fffaf0; }
+        .status-absent { border-color: #fc8181; background-color: #fff5f5; }
+        .tab-btn { @apply px-5 py-2 rounded-full font-bold text-sm bg-white text-slate-400 border-2 border-slate-50 transition-all flex items-center gap-2 whitespace-nowrap; }
+        .tab-active { @apply bg-orange-400 border-orange-400 text-white shadow-md scale-105; }
+        .badge { @apply absolute -top-1 -right-1 w-6 h-6 rounded-full flex items-center justify-center text-[10px] shadow-sm border border-white font-black; }
+        .numpad-btn { @apply bg-white py-4 rounded-2xl font-black text-xl text-slate-600 active:bg-orange-100 transition-all border-b-4 border-slate-200 active:border-b-0 active:translate-y-1 shadow-sm; }
+        .no-scrollbar::-webkit-scrollbar { display: none; }
+        .modal-pop { animation: pop 0.2s cubic-bezier(0.175, 0.885, 0.32, 1.275); }
+        @keyframes pop { 0% { transform: scale(0.95); opacity: 0; } 100% { transform: scale(1); opacity: 1; } }
+        .allergy-ring { animation: pulse 2s infinite; border: 3px solid #f87171 !important; }
+        @keyframes pulse { 0% { transform: scale(1); opacity: 1; } 50% { transform: scale(1.05); opacity: 0.9; } 100% { transform: scale(1); opacity: 1; } }
+    </style>
+</head>
+<body class="pb-20">
+
+    <header class="p-4 bg-white/90 backdrop-blur-md sticky top-0 z-40 border-b-4 border-orange-100 shadow-sm rounded-b-[2rem]">
+        <div class="flex justify-between items-center mb-4 max-w-7xl mx-auto">
+            <div class="flex items-center gap-3">
+                <div id="headerEmoji" class="bg-yellow-400 w-10 h-10 rounded-xl flex items-center justify-center text-xl shadow-md rotate-3">🌱</div>
+                <div>
+                    <h1 class="text-xl font-black text-orange-500 leading-none mb-1">きらきら名簿</h1>
+                    <p class="text-[10px] font-bold text-orange-300">DX保育園プロトタイプ</p>
+                </div>
+            </div>
+            <div class="flex items-center bg-white px-4 py-1.5 rounded-full border-2 border-orange-50 shadow-inner">
+                <div class="text-center">
+                    <p class="text-[9px] font-black text-slate-300 uppercase">Attendance</p>
+                    <p class="text-lg font-black text-teal-500 leading-none"><span id="countIn">0</span> / <span id="totalCount">0</span></p>
+                </div>
+            </div>
+        </div>
+        <nav class="overflow-x-auto no-scrollbar flex gap-2 max-w-7xl mx-auto pb-1" id="classList"></nav>
+    </header>
+
+    <main class="p-6 max-w-[1400px] mx-auto">
+        <div id="kidGrid" class="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-8 xl:grid-cols-10 gap-4"></div>
+    </main>
+
+    <!-- モーダル -->
+    <div id="modal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm">
+        <div class="bg-white w-full max-w-5xl rounded-[3rem] p-8 shadow-2xl modal-pop relative overflow-y-auto max-h-[95vh] border-8 border-white">
+            <button onclick="closeModal()" class="absolute top-6 right-6 w-12 h-12 bg-slate-50 text-slate-300 rounded-full flex items-center justify-center hover:bg-orange-50 hover:text-orange-400 transition-all z-10 font-bold">✕</button>
+
+            <div class="flex flex-col md:flex-row md:items-center gap-8 mb-8 border-b pb-8">
+                <div class="flex items-center gap-6">
+                    <div class="relative group">
+                        <div id="modalImg" class="w-32 h-32 rounded-full bg-white border-4 border-orange-50 overflow-hidden shrink-0 shadow-md"></div>
+                        <label class="absolute bottom-0 right-0 bg-orange-400 text-white w-10 h-10 rounded-full flex items-center justify-center shadow-lg border-2 border-white cursor-pointer hover:bg-orange-500 transition-colors">
+                            <input type="file" accept="image/*" class="hidden" onchange="handlePhotoUpload(event)">
+                            <span class="text-xl">📷</span>
+                        </label>
+                    </div>
+                    <div>
+                        <h2 class="text-3xl font-black text-slate-700 flex items-baseline gap-2 leading-none">
+                            <span id="modalName"></span>
+                            <span id="modalSuffix" class="text-sm text-slate-300 font-bold"></span>
+                        </h2>
+                        <div class="bg-blue-50 text-blue-500 text-xs px-3 py-1 rounded-full inline-block mt-3 font-bold border border-blue-100">
+                            特徴：<span id="modalTrait"></span>
+                        </div>
+                    </div>
+                </div>
+                <div class="flex-grow bg-rose-50 p-5 rounded-[2rem] border-2 border-rose-100 shadow-inner">
+                    <label class="text-[10px] font-black text-rose-400 flex items-center gap-2 mb-2">⚠️ アレルギー情報</label>
+                    <input type="text" id="modalAllergyInput" class="w-full bg-white border-2 border-rose-100 rounded-2xl px-5 py-3 text-sm font-bold text-rose-600 outline-none shadow-sm" placeholder="なし">
+                </div>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-8">
+                <div class="space-y-6">
+                    <div class="bg-slate-100 p-2 rounded-[1.5rem] flex gap-2">
+                        <button onclick="updateStatus('in')" id="btn-in" class="flex-1 py-4 rounded-xl font-black text-sm transition-all shadow-sm">登園</button>
+                        <button onclick="updateStatus('out')" id="btn-out" class="flex-1 py-4 rounded-xl font-black text-sm transition-all shadow-sm">降園</button>
+                        <button onclick="updateStatus('absent')" id="btn-absent" class="flex-1 py-4 rounded-xl font-black text-sm transition-all shadow-sm">欠席</button>
+                    </div>
+                    <div class="bg-orange-50 border-2 border-orange-100 p-6 rounded-[2.5rem] text-center">
+                        <p class="text-xs font-black text-orange-300 mb-3">検温 (℃)</p>
+                        <div class="bg-white rounded-3xl py-4 shadow-inner border-2 border-orange-100 mb-6 text-5xl font-black text-orange-500 tracking-tighter" id="tempDisplay">--.-</div>
+                        <div class="grid grid-cols-3 gap-2">
+                            <button onclick="addTemp('1')" class="numpad-btn">1</button>
+                            <button onclick="addTemp('2')" class="numpad-btn">2</button>
+                            <button onclick="addTemp('3')" class="numpad-btn">3</button>
+                            <button onclick="addTemp('4')" class="numpad-btn">4</button>
+                            <button onclick="addTemp('5')" class="numpad-btn">5</button>
+                            <button onclick="addTemp('6')" class="numpad-btn">6</button>
+                            <button onclick="addTemp('7')" class="numpad-btn">7</button>
+                            <button onclick="addTemp('8')" class="numpad-btn">8</button>
+                            <button onclick="addTemp('9')" class="numpad-btn">9</button>
+                            <button onclick="addTemp('.')" class="numpad-btn">.</button>
+                            <button onclick="addTemp('0')" class="numpad-btn">0</button>
+                            <button onclick="clearTemp()" class="bg-rose-50 text-rose-500 py-4 rounded-2xl font-black text-xs">消す</button>
+                        </div>
+                    </div>
+                </div>
+                <div class="md:col-span-2 space-y-6 flex flex-col h-full">
+                    <div class="bg-white rounded-[2.5rem] border-2 border-orange-50 p-6 shadow-sm flex flex-col flex-grow">
+                        <label class="text-xs font-bold text-slate-400 mb-2 block">📔 今日の連絡（Diary）</label>
+                        <textarea id="modalDiary" class="w-full bg-slate-50 rounded-[1.5rem] p-4 text-sm outline-none resize-none h-32" placeholder="園での様子..."></textarea>
+                        <label class="text-xs font-bold text-teal-400 mt-4 mb-2 block">📢 職員への申し送り（Staff Memo）</label>
+                        <textarea id="modalHandover" class="w-full bg-teal-50 rounded-[1.5rem] p-4 text-sm outline-none resize-none flex-grow" placeholder="お迎え時の注意など..."></textarea>
+                    </div>
+                </div>
+            </div>
+            <button onclick="commitChanges()" class="w-full mt-8 bg-orange-400 text-white font-black py-6 rounded-[2.5rem] text-2xl shadow-xl active:scale-95 transition-all">保存して閉じる ✨</button>
+        </div>
+    </div>
+
+    <script>
+        let currentClass = 'つぼみ';
+        let selectedKidId = null;
+        let localData = { status: 'none', temp: '', diary: '', handover: '', allergy: '', customPhoto: '' };
+
+        function initTabs() {
+            const nav = document.getElementById('classList');
+            Object.keys(window.classEmojis).forEach(cls => {
+                const b = document.createElement('button');
+                b.className = `tab-btn ${cls === currentClass ? 'tab-active' : ''}`;
+                b.id = `t-${cls}`;
+                b.innerHTML = `<span>${window.classEmojis[cls]}</span><span>${cls}</span>`;
+                b.onclick = () => {
+                    currentClass = cls;
+                    document.querySelectorAll('.tab-btn').forEach(btn => btn.classList.remove('tab-active'));
+                    document.getElementById(`t-${cls}`).classList.add('tab-active');
+                    document.getElementById('headerEmoji').innerText = window.classEmojis[cls];
+                    renderApp();
+                };
+                nav.appendChild(b);
+            });
+        }
+
+        function renderApp() {
+            const grid = document.getElementById('kidGrid');
+            grid.innerHTML = '';
+            const kids = window.rawData[currentClass];
+            let inCount = 0;
+
+            kids.forEach(k => {
+                const s = window.kidStatuses[k.id] || { status: 'none', temp: '', handover: '', allergy: k.defaultAllergy || '', customPhoto: '' };
+                if(s.status === 'in') inCount++;
+                const hasAllergy = !!(s.allergy || k.defaultAllergy);
+                
+                const photoSrc = s.customPhoto || k.avatarUrl;
+
+                const card = document.createElement('div');
+                card.className = `kid-card status-${s.status} ${hasAllergy ? 'allergy-ring' : ''}`;
+                card.onclick = () => openModal(k, s);
+                card.innerHTML = `
+                    <div class="w-full aspect-square rounded-[1.5rem] overflow-hidden bg-slate-50 mb-3 relative shadow-inner">
+                        <img src="${photoSrc}" class="w-full h-full object-cover">
+                        ${hasAllergy ? `<div class="absolute bottom-1 right-1 bg-rose-500 text-white text-[9px] px-2 py-0.5 rounded-full border-2 border-white font-black shadow-sm z-10">A</div>` : ''}
+                        ${s.handover ? '<div class="absolute top-1 left-1 bg-teal-400 text-white text-[10px] w-5 h-5 rounded-full flex items-center justify-center font-black">📢</div>' : ''}
+                    </div>
+                    <p class="font-black text-[12px] text-slate-700 truncate leading-none mb-1">${k.name}</p>
+                    <span class="text-[9px] font-black px-2 py-0.5 ${s.temp ? 'bg-orange-100 text-orange-500' : 'text-slate-300'} rounded-full">${s.temp || '---'}℃</span>
+                    ${s.status === 'in' ? '<div class="badge bg-teal-400 text-white">☀️</div>' : s.status === 'absent' ? '<div class="badge bg-rose-500 text-white">欠</div>' : s.status === 'out' ? '<div class="badge bg-orange-400 text-white">🏠</div>' : ''}
+                `;
+                grid.appendChild(card);
+            });
+            document.getElementById('countIn').innerText = inCount;
+            document.getElementById('totalCount').innerText = kids.length;
+        }
+
+        function openModal(k, s) {
+            selectedKidId = k.id;
+            localData = { ...s, allergy: s.allergy || k.defaultAllergy || '', customPhoto: s.customPhoto || '' };
+            document.getElementById('modalName').innerText = k.name;
+            document.getElementById('modalSuffix').innerText = k.gender === 'male' ? 'くん' : 'ちゃん';
+            document.getElementById('modalTrait').innerText = k.trait;
+            document.getElementById('modalAllergyInput').value = localData.allergy;
+            document.getElementById('tempDisplay').innerText = localData.temp || '--.-';
+            document.getElementById('modalDiary').value = localData.diary || '';
+            document.getElementById('modalHandover').value = localData.handover || '';
+            
+            const photoSrc = localData.customPhoto || k.avatarUrl;
+            document.getElementById('modalImg').innerHTML = `<img src="${photoSrc}" class="w-full h-full object-cover">`;
+            
+            refreshUI();
+            document.getElementById('modal').classList.remove('hidden');
+        }
+
+        window.handlePhotoUpload = (e) => {
+            const file = e.target.files[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = (event) => {
+                localData.customPhoto = event.target.result;
+                document.getElementById('modalImg').innerHTML = `<img src="${localData.customPhoto}" class="w-full h-full object-cover">`;
+            };
+            reader.readAsDataURL(file);
+        };
+
+        window.updateStatus = (s) => { localData.status = (localData.status === s) ? 'none' : s; refreshUI(); };
+        window.addTemp = (n) => { let c = (localData.temp || "").toString(); if(c.length < 4) { localData.temp = c + n; document.getElementById('tempDisplay').innerText = localData.temp; } };
+        window.clearTemp = () => { localData.temp = ''; document.getElementById('tempDisplay').innerText = '--.-'; };
+        
+        function refreshUI() {
+            const btns = { in: 'btn-in', out: 'btn-out', absent: 'btn-absent' };
+            const cls = { in: 'bg-teal-400 text-white shadow-lg ring-4 ring-teal-100', out: 'bg-orange-400 text-white shadow-lg ring-4 ring-orange-100', absent: 'bg-rose-500 text-white shadow-lg ring-4 ring-rose-100' };
+            Object.keys(btns).forEach(k => {
+                const el = document.getElementById(btns[k]);
+                if(el) el.className = `flex-1 py-4 rounded-xl font-black text-sm transition-all ${localData.status === k ? cls[k] : 'bg-white text-slate-300 border-2 border-slate-50'}`;
+            });
+        }
+
+        window.closeModal = () => document.getElementById('modal').classList.add('hidden');
+        window.commitChanges = async () => {
+            localData.diary = document.getElementById('modalDiary').value;
+            localData.handover = document.getElementById('modalHandover').value;
+            localData.allergy = document.getElementById('modalAllergyInput').value;
+            await window.saveRecord(selectedKidId, localData);
+            closeModal();
+            renderApp();
+        };
+    </script>
+</body>
+</html>
